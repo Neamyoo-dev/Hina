@@ -29,9 +29,11 @@ public class ClickGuiModule extends Module {
     public static ModeSetting test4 = new ModeSetting("Test 4", "a", "a", "b", "c");
     public static BooleanSetting debug = new BooleanSetting("debug", false);
     private static final BooleanSetting liquidAnimation = new BooleanSetting("Liquid Animation", true);
+    private static final NumberSetting uiScale = new NumberSetting("UI Scale (%)", 80, 60, 100, 5);
 
     public ClickGuiModule() {
         super("ClickGUI", Category.RENDER);
+        addSetting(uiScale);
         addSetting(liquidAnimation);
         addSetting(new BooleanSetting("Test 1", true));
         addSetting(new NumberSetting("Test 2", 1.0, 0.1, 5.0, 0.1));
@@ -49,6 +51,11 @@ public class ClickGuiModule extends Module {
 
     public static boolean isLiquidAnimationEnabled() {
         return liquidAnimation.getValue();
+    }
+
+    public static float getUiScale() {
+        double percent = uiScale.getValue();
+        return Double.isFinite(percent) ? (float) (Math.clamp(percent, uiScale.getMin(), uiScale.getMax()) / 100) : 0.8f;
     }
 
     @Override

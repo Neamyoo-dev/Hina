@@ -20,6 +20,7 @@ package com.hinaclient.hina.ui;
 import com.hinaclient.hina.event.EventBus;
 import com.hinaclient.hina.event.EventListener;
 import com.hinaclient.hina.event.skia.EventSkiaDrawScene;
+import com.hinaclient.hina.module.impl.render.ClickGuiModule;
 import com.hinaclient.hina.skia.font.FontManager;
 import com.hinaclient.hina.skia.font.Icon;
 import io.github.humbleui.skija.*;
@@ -41,10 +42,12 @@ import java.io.InputStream;
 import java.util.List;
 
 public class MioHrTitleScreen extends Screen {
+    private static final float MIN_LAYOUT_WIDTH = 640f;
+    private static final float MIN_LAYOUT_HEIGHT = 440f;
+
     private final List<TitleAction> actions;
     private Image backgroundImage;
-    private int mouseX;
-    private int mouseY;
+    private PanelTransform lastPanelTransform;
 
     public MioHrTitleScreen() {
         super(Component.literal("MioHr TitleScreen"));
@@ -60,6 +63,7 @@ public class MioHrTitleScreen extends Screen {
     @Override
     public void init() {
         super.init();
+        lastPanelTransform = null;
         if (!FontManager.INSTANCE.isInitialized()) FontManager.INSTANCE.init();
         if (backgroundImage == null) loadImage();
         if (!EventBus.INSTANCE.isregister(this)) {
@@ -69,6 +73,7 @@ public class MioHrTitleScreen extends Screen {
 
     @Override
     public void removed() {
+        lastPanelTransform = null;
         EventBus.INSTANCE.unregister(this);
         if (backgroundImage != null) {
             backgroundImage.close();
@@ -79,16 +84,20 @@ public class MioHrTitleScreen extends Screen {
 
     @Override
     public void render(@NonNull GuiGraphics guiGraphics, int mouseX, int mouseY, float delta) {
-        this.mouseX = mouseX;
-        this.mouseY = mouseY;
+        // Rendering is handled by onSkiaRender.
     }
 
     @Override
     public boolean mouseClicked(@NonNull MouseButtonEvent event, boolean bl) {
-        for (TitleAction action : actions) {
-            if (action.bounds != null && action.bounds.contains((float) event.x(), (float) event.y())) {
-                Minecraft.getInstance().execute(action.action);
-                return true;
+        var transform = lastPanelTransform;
+        if (transform != null) {
+            float panelX = transform.toPanelX(event.x());
+            float panelY = transform.toPanelY(event.y());
+            for (TitleAction action : actions) {
+                if (action.bounds != null && action.bounds.contains(panelX, panelY)) {
+                    Minecraft.getInstance().execute(action.action);
+                    return true;
+                }
             }
         }
         return super.mouseClicked(event, bl);
@@ -101,17 +110,39 @@ public class MioHrTitleScreen extends Screen {
         }
 
         var canvas = event.getCanvas();
+        var window = this.minecraft.getWindow();
+        float screenWidth = window.getGuiScaledWidth();
+        float screenHeight = window.getGuiScaledHeight();
+        int framebufferWidth = window.getWidth();
+        int framebufferHeight = window.getHeight();
+        if (screenWidth <= 0f || screenHeight <= 0f || framebufferWidth <= 0 || framebufferHeight <= 0) {
+            lastPanelTransform = null;
+            return;
+        }
 
-        int mcScale = this.minecraft.getWindow().getGuiScale();
-        float screenWidth = (float) this.minecraft.getWindow().getGuiScaledWidth();
-        float screenHeight = (float) this.minecraft.getWindow().getGuiScaledHeight();
+        // Lay out at a size that fits all controls, then apply the shared zoom to that fit.
+        float fit = Math.min(1f, Math.min(screenWidth / MIN_LAYOUT_WIDTH, screenHeight / MIN_LAYOUT_HEIGHT));
+        float layoutWidth = screenWidth / fit;
+        float layoutHeight = screenHeight / fit;
+        float scale = fit * ClickGuiModule.getUiScale();
+        var transform = new PanelTransform((screenWidth - layoutWidth * scale) / 2f,
+                (screenHeight - layoutHeight * scale) / 2f, scale);
 
         drawbg(canvas);
 
         canvas.save();
-        canvas.scale(mcScale, mcScale);
-        drawInterface(canvas, screenWidth, screenHeight);
-        canvas.restore();
+        try {
+            // Use the same rounded GUI extents as Minecraft's pointer coordinates.
+            canvas.scale(framebufferWidth / screenWidth, framebufferHeight / screenHeight);
+            canvas.translate(transform.x(), transform.y());
+            canvas.scale(transform.scale(), transform.scale());
+            var pointer = this.minecraft.mouseHandler;
+            drawInterface(canvas, layoutWidth, layoutHeight,
+                    transform.toPanelX(pointer.getScaledXPos(window)), transform.toPanelY(pointer.getScaledYPos(window)));
+        } finally {
+            canvas.restore();
+        }
+        lastPanelTransform = transform;
     }
 
     private void loadImage() {
@@ -138,12 +169,12 @@ public class MioHrTitleScreen extends Screen {
         }
     }
 
-    private void drawInterface(Canvas canvas, float screenWidth, float screenHeight) {
-        float margin = Math.max(18f, Math.min(screenWidth, screenHeight) * 0.055f);
+    private void drawInterface(Canvas canvas, float layoutWidth, float layoutHeight, float mouseX, float mouseY) {
+        float margin = Math.max(18f, Math.min(layoutWidth, layoutHeight) * 0.055f);
         float x = margin;
         float y = margin;
-        float width = screenWidth - margin * 2f;
-        float height = screenHeight - margin * 2f;
+        float width = layoutWidth - margin * 2f;
+        float height = layoutHeight - margin * 2f;
         float railWidth = Math.max(170f, width * 0.24f);
         RRect shell = RRect.makeXYWH(x, y, width, height, Colors.RADIUS_LARGE);
 
@@ -174,7 +205,7 @@ public class MioHrTitleScreen extends Screen {
         for (int index = 0; index < actions.size(); index++) {
             TitleAction action = actions.get(index);
             action.bounds = Rect.makeXYWH(buttonX, buttonY + index * buttonStep, buttonWidth, buttonHeight);
-            drawAction(canvas, action);
+            drawAction(canvas, action, mouseX, mouseY);
         }
 
         float contentX = x + railWidth + Math.max(38f, width * 0.06f);
@@ -209,7 +240,7 @@ public class MioHrTitleScreen extends Screen {
         }
     }
 
-    private void drawAction(Canvas canvas, TitleAction action) {
+    private void drawAction(Canvas canvas, TitleAction action, float mouseX, float mouseY) {
         boolean hovered = action.bounds.contains(mouseX, mouseY);
         action.hover += ((hovered ? 1f : 0f) - action.hover) * 0.18f;
         int background = Color.makeLerp(Colors.SURFACE_SOFT, Colors.ACCENT, action.hover);
@@ -226,6 +257,16 @@ public class MioHrTitleScreen extends Screen {
             } else {
                 canvas.drawString(action.label, action.bounds.getLeft() + 40, centerY + 5f, FontManager.INSTANCE.getTextFont(12f), text);
             }
+        }
+    }
+
+    private record PanelTransform(float x, float y, float scale) {
+        private float toPanelX(double guiX) {
+            return (float) ((guiX - x) / scale);
+        }
+
+        private float toPanelY(double guiY) {
+            return (float) ((guiY - y) / scale);
         }
     }
 

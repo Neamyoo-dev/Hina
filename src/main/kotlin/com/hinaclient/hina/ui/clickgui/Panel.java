@@ -32,6 +32,8 @@ public final class Panel implements AutoCloseable {
     private final long openedAt = System.nanoTime();
     private ClickGuiLayout layout;
     private int layoutWidth, layoutHeight;
+    private float layoutUiScale;
+    private boolean leftPressActive;
     private String searchQuery = "";
     private boolean searchFocused;
 
@@ -44,10 +46,13 @@ public final class Panel implements AutoCloseable {
 
     public void render(Canvas canvas, int mouseX, int mouseY, int width, int height, float guiScale) {
         if (columns.isEmpty() || width <= 0 || height <= 0) return;
-        if (layout == null || width != layoutWidth || height != layoutHeight) {
-            layout = ClickGuiLayout.calculate(width, height, columns.size());
+        // The size slider itself must not move under the cursor while being dragged.
+        float uiScale = leftPressActive ? layoutUiScale : ClickGuiModule.getUiScale();
+        if (layout == null || width != layoutWidth || height != layoutHeight || uiScale != layoutUiScale) {
+            layout = ClickGuiLayout.calculate(width, height, columns.size(), uiScale);
             layoutWidth = width;
             layoutHeight = height;
+            layoutUiScale = uiScale;
         }
         float mx = mouseX / layout.scale();
         float my = mouseY / layout.scale();
@@ -154,7 +159,11 @@ public final class Panel implements AutoCloseable {
             float itemY = column.viewport.getTop() - column.scroll;
             for (ModuleButton module : column.visible) {
                 float bottom = itemY + module.getTotalHeight();
-                if (my >= itemY && my < bottom) return module.mouseClicked(mx, my, button, column.viewport, itemY);
+                if (my >= itemY && my < bottom) {
+                    boolean handled = module.mouseClicked(mx, my, button, column.viewport, itemY);
+                    if (handled && button == GLFW.GLFW_MOUSE_BUTTON_LEFT) leftPressActive = true;
+                    return handled;
+                }
                 if (itemY > my) break;
                 itemY = bottom + MODULE_GAP;
             }
@@ -172,6 +181,7 @@ public final class Panel implements AutoCloseable {
     }
 
     public void mouseReleased(int button) {
+        if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) leftPressActive = false;
         for (Column column : columns) for (Entry entry : column.entries) entry.button().mouseReleased(button);
     }
 

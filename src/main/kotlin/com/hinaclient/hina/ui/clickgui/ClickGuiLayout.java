@@ -7,9 +7,10 @@ import static com.hinaclient.hina.ui.clickgui.ClickGuiMetrics.*;
 /** Geometry in the panel's logical coordinates, shared by drawing and input. */
 record ClickGuiLayout(float scale, float left, float top, float maxColumnHeight,
                       Rect search, Rect hudAction, Rect closeAction) {
-    static ClickGuiLayout calculate(float screenWidth, float screenHeight, int columns) {
+    static ClickGuiLayout calculate(float screenWidth, float screenHeight, int columns, float uiScale) {
         float groupWidth = columns * COLUMN_WIDTH + (columns - 1) * COLUMN_GAP;
-        float scale = Math.min(1f, Math.min(screenWidth / (groupWidth + 125f), screenHeight / 260f));
+        float fit = Math.min(1f, Math.min(screenWidth / (groupWidth + 125f), screenHeight / 260f));
+        float scale = fit * uiScale;
         float width = screenWidth / scale;
         float height = screenHeight / scale;
         float left = (width - groupWidth) / 2f;

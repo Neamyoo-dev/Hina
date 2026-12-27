@@ -30,14 +30,7 @@ public class SliderComponent extends Component {
         this.currentX = x;
         this.currentY = y;
 
-        if (dragging) {
-            float percent = (mouseX - (x + PAD)) / (width - PAD * 2);
-            percent = Math.clamp(percent, 0, 1);
-            double val = numSetting.getMin() + (numSetting.getMax() - numSetting.getMin()) * percent;
-            if (numSetting.getIncrement() > 0)
-                val = Math.round(val / numSetting.getIncrement()) * numSetting.getIncrement();
-            numSetting.setValue(val);
-        }
+        if (dragging) updateValue(mouseX);
 
         ClickGuiStyle.drawSettingBackground(canvas, x, y, width, height, ClickGuiStyle.SETTING_BG);
         double value = numSetting.getValue();
@@ -68,6 +61,7 @@ public class SliderComponent extends Component {
         if (!setting.isVisible()) return false;
         if (isHovered(mouseX, mouseY, currentX, currentY) && button == 0) {
             dragging = true;
+            updateValue(mouseX);
             return true;
         }
         return false;
@@ -77,5 +71,13 @@ public class SliderComponent extends Component {
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
         if (button == 0) dragging = false;
         return false;
+    }
+
+    private void updateValue(double mouseX) {
+        double percent = Math.clamp((mouseX - (currentX + PAD)) / (width - PAD * 2), 0, 1);
+        double min = numSetting.getMin(), max = numSetting.getMax(), step = numSetting.getIncrement();
+        double value = min + (max - min) * percent;
+        if (step > 0) value = min + Math.round((value - min) / step) * step;
+        numSetting.setValue(Math.clamp(value, min, max));
     }
 }
