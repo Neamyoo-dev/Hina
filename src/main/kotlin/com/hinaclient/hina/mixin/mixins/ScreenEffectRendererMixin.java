@@ -18,8 +18,13 @@
 
 package com.hinaclient.hina.mixin.mixins;
 
+import com.hinaclient.hina.module.impl.render.NoRender;
 import com.hinaclient.hina.module.impl.render.NoTotemAnimation;
+import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.ScreenEffectRenderer;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.util.RandomSource;
 import org.spongepowered.asm.mixin.Mixin;
@@ -37,6 +42,20 @@ public class ScreenEffectRendererMixin {
     @Inject(method = "displayItemActivation", at = @At("HEAD"), cancellable = true)
     private void hina$disableTotemAnimation(ItemStack itemStack, RandomSource randomSource, CallbackInfo ci) {
         if (NoTotemAnimation.shouldDisable()) {
+            ci.cancel();
+        }
+    }
+
+    @Inject(method = "renderFire", at = @At("HEAD"), cancellable = true)
+    private static void hina$removeFire(PoseStack poseStack, MultiBufferSource bufferSource, TextureAtlasSprite sprite, CallbackInfo ci) {
+        if (NoRender.shouldRemoveFire()) {
+            ci.cancel();
+        }
+    }
+
+    @Inject(method = "renderWater", at = @At("HEAD"), cancellable = true)
+    private static void hina$removeWater(Minecraft minecraft, PoseStack poseStack, MultiBufferSource bufferSource, CallbackInfo ci) {
+        if (NoRender.shouldRemoveWater()) {
             ci.cancel();
         }
     }

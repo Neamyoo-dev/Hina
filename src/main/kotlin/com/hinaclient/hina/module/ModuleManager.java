@@ -57,6 +57,7 @@ public class ModuleManager {
         modules.add(new BlockOptimizer());
         modules.add(new AntiCrash());
         modules.add(new NoTotemAnimation());
+        modules.add(new NoRender());
     }
 
     @EventListener
