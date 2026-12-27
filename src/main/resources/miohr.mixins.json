@@ -33,6 +33,7 @@
     "LightTextureMixin",
     "FogEnvironmentMixin",
     "GuiMixin",
+    "ModelFeatureRendererMixin",
     "EntityExtractionLimitMixin",
     "ParticleEngineMixin",
     "ClientPacketListenerExplosionMixin",

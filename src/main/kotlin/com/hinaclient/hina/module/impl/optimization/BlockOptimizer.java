@@ -26,6 +26,7 @@ import com.hinaclient.hina.setting.NumberSetting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.SignBlockEntity;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -39,12 +40,12 @@ import net.minecraft.world.phys.Vec3;
  * one delegation branch here - no mixin changes.</p>
  */
 public class BlockOptimizer extends Module {
-    private static final int CACHE_REFRESH_TICKS = 5;
-
     // Mechanism toggles (master)
     public static final BooleanSetting stateCache = new BooleanSetting("State Cache", true);
     public static final NumberSetting renderDistance = new NumberSetting("Render Distance", 32.0, 0.0, 128.0, 1.0);
     public static final BooleanSetting lidAnimation = new BooleanSetting("Lid Animation", true);
+    public static final NumberSetting cacheRefresh = new NumberSetting("Cache Refresh", 5.0, 1.0, 100.0, 1.0);
+    public static final BooleanSetting meshCache = new BooleanSetting("Mesh Cache", true);
 
     // Per-family toggles
     public static final BooleanSetting chests = new BooleanSetting("Chests", true);
@@ -56,6 +57,8 @@ public class BlockOptimizer extends Module {
         addSetting(stateCache);
         addSetting(renderDistance);
         addSetting(lidAnimation);
+        addSetting(cacheRefresh);
+        addSetting(meshCache);
         addSetting(chests);
         addSetting(signs);
         addSetting(shulkers);
@@ -91,12 +94,21 @@ public class BlockOptimizer extends Module {
 
     /**
      * Like {@link #shouldCacheState} but additionally forces a full extraction every few ticks
-     * so cached light coordinates and edited sign text stay fresh.
+     * so cached light coordinates and edited sign text stay fresh. The refresh interval is
+     * scaled per family: fully static block entities (signs) refresh less often than closed
+     * containers which may start animating at any moment.
      */
     public static boolean shouldUseCachedState(BlockEntity blockEntity, ModelFeatureRenderer.CrumblingOverlay crumblingOverlay) {
         if (!shouldCacheState(blockEntity, crumblingOverlay)) return false;
         if (Minecraft.getInstance().level == null) return false;
-        return Minecraft.getInstance().level.getGameTime() % CACHE_REFRESH_TICKS != 0;
+        int base = cacheRefresh.getValue().intValue();
+        int interval = blockEntity instanceof SignBlockEntity ? base * 4 : base * 2;
+        return Minecraft.getInstance().level.getGameTime() % interval != 0;
+    }
+
+    /** Whether the submit-layer mesh cache for static chests is active. */
+    public static boolean shouldUseMeshCache() {
+        return isActive() && meshCache.getValue();
     }
 
     private static boolean isActive() {
