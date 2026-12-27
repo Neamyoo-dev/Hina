@@ -24,9 +24,26 @@ import com.hinaclient.hina.module.Module;
 import com.hinaclient.hina.setting.NumberSetting;
 
 /**
- * Anti-crash: caps the client-side processing of the common crash / lag attack vectors
- * (entity storms, particle storms, giant explosions, malicious item tooltips).
- * Each limit is a number setting; 0 disables that protection.
+ * Anti-crash: input-boundary circuit breakers.
+ *
+ * <p>Core idea: the client is the receiver of untrusted input - the server (or anyone
+ * behind it) can send content designed to freeze or crash the client. This module is
+ * not a performance optimization; it is defense: every protection is a <b>fuse</b>
+ * placed at the entry point of one input type, dropping or truncating input beyond
+ * the client's tolerance.</p>
+ *
+ * <p>Rule: better degraded visuals than a dead client.</p>
+ *
+ * <p>Per-input-type layout (add new fuses here, not as random features):</p>
+ * <ul>
+ *   <li>Entity storms    -> render state count fuse   (Entity Limit)</li>
+ *   <li>Particle storms  -> spawn rate fuse            (Particle Limit)</li>
+ *   <li>Giant explosions -> per-packet size fuse       (Explosion Blocks)</li>
+ *   <li>Malicious items  -> rendered content size fuse (Tooltip Lines)</li>
+ * </ul>
+ *
+ * <p>Each setting is a number; 0 disables that fuse. To add a new fuse: add one
+ * setting + one static shouldXxx() check + one mixin at the input entry point.</p>
  */
 public class AntiCrash extends Module {
     private final NumberSetting entityLimit = new NumberSetting("Entity Limit", 150.0, 0.0, 1000.0, 10.0);

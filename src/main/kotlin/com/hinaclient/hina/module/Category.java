@@ -23,6 +23,10 @@ import com.hinaclient.hina.skia.font.Icon;
 public enum Category {
     HACKS("Hacks", Icon.SKULL),
     RENDER("Render", Icon.IMAGE),
+    /**
+     * Game experience: performance optimizations (BlockOptimizer) and input-boundary
+     * protection (AntiCrash). Both serve one goal - a smoother, safer client.
+     */
     OPTIMIZATION("Optimization", Icon.SPEED);
 
     private final String name;
