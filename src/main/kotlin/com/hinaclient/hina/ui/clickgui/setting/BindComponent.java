@@ -1,11 +1,10 @@
 package com.hinaclient.hina.ui.clickgui.setting;
 
 import com.hinaclient.hina.module.Module;
-import com.hinaclient.hina.skia.font.FontManager;
 import com.hinaclient.hina.ui.Colors;
+import com.hinaclient.hina.ui.clickgui.ClickGuiStyle;
 import com.hinaclient.hina.ui.clickgui.Component;
-import io.github.humbleui.skija.*;
-import io.github.humbleui.types.RRect;
+import io.github.humbleui.skija.Canvas;
 import org.lwjgl.glfw.GLFW;
 
 public class BindComponent extends Component {
@@ -23,21 +22,9 @@ public class BindComponent extends Component {
         this.currentX = x;
         this.currentY = y;
 
-        try (Paint bg = new Paint()) {
-            bg.setColor(Colors.GLASS_ITEM_BG);
-            canvas.drawRRect(RRect.makeXYWH(x, y, width, height, 9), bg);
-        }
-        try (Paint border = new Paint().setColor(Colors.GLASS_BORDER).setMode(PaintMode.STROKE).setStrokeWidth(1f)) {
-            canvas.drawRRect(RRect.makeXYWH(x, y, width, height, 9), border);
-        }
-
         boolean hover = isHovered(mouseX, mouseY, x, y);
-        if (hover) {
-            try (Paint hoverPaint = new Paint()) {
-                hoverPaint.setColor(Colors.GLASS_ITEM_HOVER);
-                canvas.drawRRect(RRect.makeXYWH(x, y, width, height, 8), hoverPaint);
-            }
-        }
+        ClickGuiStyle.drawSettingBackground(canvas, x, y, width, height,
+                hover ? ClickGuiStyle.SETTING_HOVER : ClickGuiStyle.SETTING_BG);
 
         String key = module.getKey() == -1 ? null : GLFW.glfwGetKeyName(module.getKey(), 0);
         if (key == null && module.getKey() != -1) {
@@ -52,14 +39,10 @@ public class BindComponent extends Component {
             text = "NONE";
         }
 
-        try (Paint textPaint = new Paint().setColor(listening ? Colors.getThemeColor() : Colors.TEXT_SECONDARY)) {
-            Font font = FontManager.INSTANCE.getTextFont(10);
-            FontMetrics metrics = font.getMetrics();
-            float textY = y + height / 2 - (metrics.getAscent() + metrics.getDescent()) / 2;
-            canvas.drawString("Keybind", x + 14, textY, FontManager.INSTANCE.getTextFont(11), textPaint);
-            float textWidth = font.measureTextWidth(text, textPaint);
-            canvas.drawString(text, x + width - textWidth - 14, textY, font, textPaint);
-        }
+        float pad = ClickGuiStyle.PADDING;
+        int color = listening ? Colors.getThemeColor() : ClickGuiStyle.TEXT_SECONDARY;
+        ClickGuiStyle.drawSettingPair(canvas, "Keybind", text, x + pad, y + height / 2, width - pad * 2,
+                color, listening ? color : ClickGuiStyle.TEXT_PRIMARY);
     }
 
     @Override

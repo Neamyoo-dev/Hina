@@ -5,9 +5,10 @@ import com.hinaclient.hina.setting.*;
 import com.hinaclient.hina.skia.font.FontManager;
 import com.hinaclient.hina.skia.font.Icon;
 import com.hinaclient.hina.ui.AnimationUtils;
-import com.hinaclient.hina.ui.Colors;
 import com.hinaclient.hina.ui.clickgui.setting.*;
-import io.github.humbleui.skija.*;
+import io.github.humbleui.skija.Canvas;
+import io.github.humbleui.skija.Color;
+import io.github.humbleui.skija.Paint;
 import io.github.humbleui.types.RRect;
 import io.github.humbleui.types.Rect;
 import org.lwjgl.glfw.GLFW;
@@ -15,165 +16,147 @@ import org.lwjgl.glfw.GLFW;
 import java.util.ArrayList;
 import java.util.List;
 
-public class ModuleButton {
+import static com.hinaclient.hina.ui.clickgui.ClickGuiMetrics.*;
+
+final class ModuleButton {
+    private static final float SETTINGS_GAP = 4f;
     private final Module module;
-    private final float height;
     private final List<Component> components = new ArrayList<>();
+    private final BindComponent binding;
+    private final float[] drawnTops, drawnBottoms;
     private boolean expanded;
-    private float enableProgress;
-    private float expandProgress;
-    private float hoverProgress;
-    private float renderedWidth;
+    private float enableProgress, expandProgress, hoverProgress;
+    private float settingsHeight;
+    private float renderedY = Float.NaN;
+    private Rect renderedViewport;
 
-    public ModuleButton(Module module, float height) {
+    ModuleButton(Module module) {
         this.module = module;
-        this.height = height;
+        enableProgress = module.isEnabled() ? 1f : 0f;
         for (Setting<?> setting : module.getSettings()) {
-            if (setting instanceof BooleanSetting booleanSetting) components.add(new CheckboxComponent(booleanSetting, 300, ClickGuiMetrics.SETTING_HEIGHT));
-            else if (setting instanceof NumberSetting numberSetting) components.add(new SliderComponent(numberSetting, 300, ClickGuiMetrics.SETTING_HEIGHT));
-            else if (setting instanceof ModeSetting modeSetting) components.add(new ModeComponent(modeSetting, 300, ClickGuiMetrics.SETTING_HEIGHT));
-            else if (setting instanceof ColorSetting colorSetting) components.add(new ColorComponent(colorSetting, 300, ClickGuiMetrics.COLOR_HEIGHT));
+            if (setting instanceof BooleanSetting value) components.add(new CheckboxComponent(value, 0f, SETTING_HEIGHT));
+            else if (setting instanceof NumberSetting value) components.add(new SliderComponent(value, 0f, SETTING_HEIGHT));
+            else if (setting instanceof ModeSetting value) components.add(new ModeComponent(value, 0f, SETTING_HEIGHT));
+            else if (setting instanceof ColorSetting value) components.add(new ColorComponent(value, 0f, COLOR_HEIGHT));
         }
-        components.add(new BindComponent(module, 300, ClickGuiMetrics.SETTING_HEIGHT));
+        binding = new BindComponent(module, 0f, SETTING_HEIGHT);
+        components.add(binding);
+        drawnTops = new float[components.size()];
+        drawnBottoms = new float[components.size()];
     }
 
-    public Module getModule() {
-        return module;
-    }
-
-    public void update() {
-        enableProgress = AnimationUtils.lerp(enableProgress, module.isEnabled() ? 1f : 0f, 0.2f);
-        expandProgress = AnimationUtils.lerp(expandProgress, expanded ? 1f : 0f, 0.2f);
-        components.forEach(Component::update);
-    }
-
-    public void render(Canvas canvas, float x, float y, int mouseX, int mouseY, float width) {
-        renderedWidth = width;
-        boolean hovered = contains(mouseX, mouseY, x, y, width, height);
-        hoverProgress = AnimationUtils.lerp(hoverProgress, hovered ? 1f : 0f, 0.25f);
-        float settingsHeight = settingsHeight();
-        float visibleSettings = settingsHeight * expandProgress;
-        float totalHeight = height + visibleSettings;
-        int borderColor = Color.makeLerp(Colors.GLASS_BORDER, Colors.GLASS_BORDER_ACTIVE, Math.max(hoverProgress, expandProgress));
-
-        try (Paint surface = new Paint().setColor(Colors.GLASS_ITEM_BG);
-             Paint border = new Paint().setColor(borderColor).setMode(PaintMode.STROKE).setStrokeWidth(1f)) {
-            RRect card = RRect.makeXYWH(x, y, width, totalHeight, 9f);
-            canvas.drawRRect(card, surface);
-            canvas.drawRRect(card, border);
+    void update() {
+        enableProgress = animate(enableProgress, module.isEnabled(), 0.23f);
+        expandProgress = animate(expandProgress, expanded, 0.24f);
+        if (expandProgress == 0f) return;
+        settingsHeight = SETTINGS_GAP * 2f;
+        for (Component component : components) {
+            component.update();
+            float height = component.getHeight();
+            if (height > 0.5f) settingsHeight += height + SETTINGS_GAP;
         }
-        if (hoverProgress > 0.01f) {
-            try (Paint highlight = new Paint().setColor(Color.makeLerp(0x00FFFFFF, 0x26FFFFFF, hoverProgress))) {
-                canvas.drawRRect(RRect.makeXYWH(x + 1f, y + 1f, width - 2f, height - 2f, 8f), highlight);
+    }
+
+    void render(Canvas canvas, Paint paint, Rect viewport, float y, float mx, float my, boolean hoverable) {
+        float x = viewport.getLeft(), width = viewport.getWidth();
+        float headerBottom = y + MODULE_HEIGHT;
+        if (headerBottom > viewport.getTop()) {
+            boolean hovered = hoverable && my >= y && my < headerBottom;
+            hoverProgress = animate(hoverProgress, hovered, 0.28f);
+            if (hoverProgress > 0f || expanded || enableProgress > 0f) {
+                int alpha = (int) ((expanded ? 38f : 17f * enableProgress) + 56f * hoverProgress);
+                int fill = alpha << 24 | 0xA1B0C6;
+                canvas.drawRRect(RRect.makeXYWH(x, y, width, MODULE_HEIGHT, 5f), paint.setColor(fill));
+            }
+            if (enableProgress > 0f) {
+                int alpha = (int) (220 * enableProgress);
+                canvas.drawRRect(RRect.makeXYWH(x + 3f, y + 7f, 1.5f, MODULE_HEIGHT - 14f, 0.75f),
+                        paint.setColor(alpha << 24 | 0xDCEBFF));
+            }
+            int text = Color.makeLerp(ClickGuiStyle.TEXT_PRIMARY, ClickGuiStyle.TEXT_MUTED,
+                    Math.max(enableProgress, hoverProgress));
+            ClickGuiStyle.drawFittedText(canvas, module.getName(), x + 9f, y + 15f, width - 32f,
+                    FontManager.INSTANCE.getTextFont(10.5f), paint.setColor(text));
+            if (hovered || expanded) {
+                canvas.drawString(expanded ? Icon.KEYBOARD_ARROW_UP : Icon.KEYBOARD_ARROW_DOWN,
+                        x + width - 15f, y + 15f, FontManager.INSTANCE.getIconFont(10f),
+                        paint.setColor(ClickGuiStyle.TEXT_SECONDARY));
             }
         }
 
-        float iconX = x + 10f;
-        float iconY = y + (height - 25f) / 2f;
-        int iconBg = Color.makeLerp(0x4DF2F7EB, Colors.ACCENT, Math.max(enableProgress, expandProgress));
-        int iconText = Color.makeLerp(Colors.ACCENT, Colors.ON_ACCENT, Math.max(enableProgress, expandProgress));
-        try (Paint background = new Paint().setColor(iconBg);
-             Paint text = new Paint().setColor(iconText)) {
-            canvas.drawRRect(RRect.makeXYWH(iconX, iconY, 25f, 25f, 7f), background);
-            String initials = initials(module.getName());
-            float initialsWidth = FontManager.INSTANCE.getTextFont(9f).measureTextWidth(initials, text);
-            canvas.drawString(initials, iconX + (25f - initialsWidth) / 2f, iconY + 17f, FontManager.INSTANCE.getTextFont(9f), text);
-        }
+        renderedY = y;
+        renderedViewport = viewport;
+        float clipTop = Math.max(headerBottom, viewport.getTop());
+        float clipBottom = Math.min(y + getTotalHeight(), viewport.getBottom());
+        if (clipBottom <= clipTop) return;
 
-        float copyX = iconX + 34f;
-        try (Paint primary = new Paint().setColor(Colors.TEXT_PRIMARY);
-             Paint muted = new Paint().setColor(Colors.TEXT_MUTED)) {
-            canvas.drawString(module.getName(), copyX, y + 20f, FontManager.INSTANCE.getTextFont(10f), primary);
-            String meta = module.getCategory().getName() + " · " + module.getSettings().size() + " settings";
-            canvas.drawString(meta, copyX, y + 33f, FontManager.INSTANCE.getTextFont(7f), muted);
-        }
-
-        float switchW = 29f;
-        float switchH = 17f;
-        float switchX = x + width - 55f;
-        float switchY = y + (height - switchH) / 2f;
-        try (Paint track = new Paint().setColor(Color.makeLerp(Colors.SWITCH_TRACK_OFF, Colors.ACCENT, enableProgress));
-             Paint knob = new Paint().setColor(Colors.ON_ACCENT)) {
-            canvas.drawRRect(RRect.makeXYWH(switchX, switchY, switchW, switchH, switchH / 2f), track);
-            float knobSize = 13f;
-            float knobX = switchX + 2f + (switchW - knobSize - 4f) * enableProgress;
-            canvas.drawCircle(knobX + knobSize / 2f, switchY + switchH / 2f, knobSize / 2f, knob);
-        }
-        try (Paint chevron = new Paint().setColor(expanded ? Colors.ACCENT : Colors.TEXT_MUTED)) {
-            String glyph = expanded ? Icon.KEYBOARD_ARROW_UP : Icon.KEYBOARD_ARROW_DOWN;
-            canvas.drawString(glyph, x + width - 19f, y + 28f, FontManager.INSTANCE.getIconFont(11f), chevron);
-        }
-
-        if (visibleSettings > 0.5f) {
-            float settingsY = y + height;
-            canvas.save();
-            canvas.clipRect(Rect.makeXYWH(x, settingsY, width, visibleSettings));
-            try (Paint divider = new Paint().setColor(0x28796F60);
-                 Paint wash = new Paint().setColor(0x24FFF9F0)) {
-                canvas.drawRect(Rect.makeXYWH(x, settingsY, width, 1f), divider);
-                canvas.drawRect(Rect.makeXYWH(x, settingsY + 1f, width, settingsHeight), wash);
+        canvas.save();
+        try {
+            canvas.clipRect(Rect.makeLTRB(x, clipTop, viewport.getRight(), clipBottom));
+            float componentY = headerBottom + SETTINGS_GAP;
+            for (int index = 0; index < components.size(); index++) {
+                Component component = components.get(index);
+                float height = component.getHeight();
+                drawnTops[index] = drawnBottoms[index] = 0f;
+                if (height <= 0.5f) continue;
+                if (componentY < clipBottom && componentY + height > clipTop) {
+                    component.setWidth(width - 10f);
+                    component.render(canvas, x + 5f, componentY, (int) mx, (int) my);
+                    drawnTops[index] = Math.max(componentY, clipTop);
+                    drawnBottoms[index] = Math.min(componentY + height, clipBottom);
+                }
+                componentY += height + SETTINGS_GAP;
             }
-            float componentY = settingsY + 6f;
-            for (Component component : components) {
-                component.setWidth(width - 20f);
-                component.render(canvas, x + 10f, componentY, mouseX, mouseY);
-                componentY += component.getHeight() + 7f;
-            }
+        } finally {
             canvas.restore();
         }
     }
 
-    public float getTotalHeight() {
-        return height + settingsHeight() * expandProgress;
+    float getTotalHeight() {
+        return MODULE_HEIGHT + settingsHeight * expandProgress;
     }
 
-    public boolean mouseClicked(double mouseX, double mouseY, int button, float x, float y) {
-        if (contains(mouseX, mouseY, x, y, renderedWidth, height)) {
-            if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT
-                    && mouseX >= x + renderedWidth - 57f && mouseX <= x + renderedWidth - 24f
-                    && mouseY >= y + (height - 21f) / 2f && mouseY <= y + (height + 21f) / 2f) {
+    boolean mouseClicked(float mx, float my, int button, Rect viewport, float y) {
+        if (my < y + MODULE_HEIGHT) {
+            boolean leftClick = button == GLFW.GLFW_MOUSE_BUTTON_LEFT;
+            if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT || (leftClick && mx >= viewport.getRight() - 22f)) {
+                expanded = !expanded;
+                if (!expanded) resetInput();
+                return true;
+            }
+            if (leftClick) {
                 module.toggle();
                 return true;
             }
-            if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT || button == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
-                expanded = !expanded;
-                return true;
+            return false;
+        }
+        // A scroll/resize before the next draw invalidates the settings' last rendered bounds.
+        if (expanded && expandProgress > 0.75f && renderedY == y && renderedViewport == viewport) {
+            for (int i = 0; i < components.size(); i++) {
+                if (my >= drawnTops[i] && my < drawnBottoms[i]) return components.get(i).mouseClicked(mx, my, button);
             }
         }
-        if (expanded && expandProgress > 0.8f) {
-            for (Component component : components) if (component.mouseClicked(mouseX, mouseY, button)) return true;
-        }
         return false;
     }
 
-    public void mouseReleased(double mouseX, double mouseY, int button, float x, float y) {
-        if (expanded) components.forEach(component -> component.mouseReleased(mouseX, mouseY, button));
+    void mouseReleased(int button) {
+        if (!expanded && expandProgress == 0f) return;
+        for (Component component : components) component.mouseReleased(0, 0, button);
     }
 
-    public boolean handleKeyPress(int keyCode) {
-        if (!expanded) return false;
-        for (Component component : components) {
-            if (component instanceof BindComponent bind && bind.onKeyPressed(keyCode)) return true;
-        }
-        return false;
+    boolean handleKeyPress(int keyCode) {
+        return expanded && binding.onKeyPressed(keyCode);
     }
 
-    private float settingsHeight() {
-        float result = 12f;
-        for (Component component : components) result += component.getHeight() + 7f;
-        return result;
+    void resetInput() {
+        for (Component component : components) component.mouseReleased(0, 0, GLFW.GLFW_MOUSE_BUTTON_LEFT);
+        binding.onKeyPressed(GLFW.GLFW_KEY_ESCAPE);
+        renderedY = Float.NaN;
     }
 
-    private static String initials(String name) {
-        StringBuilder result = new StringBuilder(2);
-        for (int index = 0; index < name.length() && result.length() < 2; index++) {
-            char character = name.charAt(index);
-            if (Character.isUpperCase(character) || result.isEmpty() && Character.isLetterOrDigit(character)) result.append(Character.toUpperCase(character));
-        }
-        return result.isEmpty() ? "M" : result.toString();
-    }
-
-    private static boolean contains(double mouseX, double mouseY, float x, float y, float width, float height) {
-        return mouseX >= x && mouseX <= x + width && mouseY >= y && mouseY <= y + height;
+    private static float animate(float current, boolean active, float speed) {
+        float target = active ? 1f : 0f;
+        float result = AnimationUtils.lerp(current, target, speed);
+        return Math.abs(result - target) < 0.003f ? target : result;
     }
 }

@@ -6,9 +6,6 @@ import com.hinaclient.hina.event.EventListener
 import com.hinaclient.hina.event.skia.EventSkiaDrawScene
 import com.hinaclient.hina.mixin.mixins.accessors.MinecraftAccessor
 import com.hinaclient.hina.ui.clickgui.Panel
-import io.github.humbleui.skija.FilterTileMode
-import io.github.humbleui.skija.ImageFilter
-import io.github.humbleui.types.Rect
 import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.input.CharacterEvent
@@ -19,21 +16,12 @@ import org.lwjgl.glfw.GLFW
 
 class ClickGuiScreen : Screen(Component.literal("ClickGUI")) {
     private var panel: Panel? = null
-    private var cachedBackground: io.github.humbleui.skija.Image? = null
     private var guiMouseX = 0
     private var guiMouseY = 0
 
-    companion object {
-        private var INSTANCE: ClickGuiScreen? = null
-        fun getInstance() = INSTANCE
-    }
-
-    init {
-        INSTANCE = this
-    }
-
     override fun init() {
         super.init()
+        EventBus.INSTANCE.unregister(this)
         EventBus.INSTANCE.register(this)
         if (panel == null) {
             panel = Panel()
@@ -48,54 +36,44 @@ class ClickGuiScreen : Screen(Component.literal("ClickGUI")) {
     @EventListener
     fun onSkiaRender(event: EventSkiaDrawScene) {
         if (this.minecraft.screen !== this) {
-            EventBus.INSTANCE.unregister(this)
+            releasePanel()
             return
         }
 
         val activePanel = panel ?: return
         AnimationUtils.tick()
-        activePanel.update(guiMouseX, guiMouseY)
-        activePanel.layout()
-
-        cachedBackground?.close()
-        cachedBackground = event.surface.makeImageSnapshot()
-
-        val scale = minecraft.window.guiScale.toFloat()
-        cachedBackground?.let { background ->
-            ImageFilter.makeBlur(7f * scale, 7f * scale, FilterTileMode.CLAMP).use { blur ->
-                io.github.humbleui.skija.Paint().setImageFilter(blur).use { paint ->
-                event.canvas.saveLayer(Rect.makeWH(minecraft.window.width.toFloat(), minecraft.window.height.toFloat()), paint)
-                event.canvas.drawImage(background, 0f, 0f)
-                event.canvas.restore()
-                }
-            }
-        }
-        activePanel.render(event.canvas, guiMouseX, guiMouseY, null)
+        val window = minecraft.window
+        activePanel.render(event.canvas, guiMouseX, guiMouseY, window.guiScaledWidth, window.guiScaledHeight,
+            window.guiScale.toFloat())
     }
 
     override fun mouseClicked(event: MouseButtonEvent, bl: Boolean): Boolean {
-        if (panel != null) {
-            return panel!!.mouseClicked(event.x(), event.y(), event.button())
+        val activePanel = panel ?: return super.mouseClicked(event, bl)
+        if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+            if (activePanel.isCloseAction(event.x(), event.y())) {
+                closeGui()
+                return true
+            }
+            if (activePanel.isHudAction(event.x(), event.y())) {
+                closeGui()
+                minecraft.setScreen(EditScreen())
+                return true
+            }
         }
-        return super.mouseClicked(event, bl)
+        return activePanel.mouseClicked(event.x(), event.y(), event.button())
     }
 
     override fun mouseReleased(event: MouseButtonEvent): Boolean {
-        if (panel != null) {
-            panel!!.mouseReleased(event.x(), event.y(), event.button())
-        }
+        panel?.mouseReleased(event.button())
         return super.mouseReleased(event)
     }
 
     override fun mouseScrolled(mouseX: Double, mouseY: Double, scrollX: Double, scrollY: Double): Boolean {
-        if (panel != null) {
-            return panel!!.mouseScrolled(mouseY, scrollY)
-        }
-        return false
+        return panel?.mouseScrolled(mouseX, mouseY, scrollY) ?: false
     }
 
     override fun keyPressed(event: KeyEvent): Boolean {
-        val handled = panel?.handleKeyPress(event.key()) ?: false
+        val handled = panel?.handleKeyPress(event.key(), event.hasControlDown()) ?: false
         if (handled) return true
         if (event.key() == GLFW.GLFW_KEY_ESCAPE) {
             closeGui()
@@ -105,8 +83,7 @@ class ClickGuiScreen : Screen(Component.literal("ClickGUI")) {
     }
 
     override fun charTyped(event: CharacterEvent): Boolean {
-        val chr = if (event.codepointAsString().isNotEmpty()) event.codepointAsString()[0] else return false
-        val handled = panel?.handleCharTyped(chr) ?: false
+        val handled = panel?.handleCharTyped(event.codepointAsString()) ?: false
         if (handled) return true
         return super.charTyped(event)
     }
@@ -116,20 +93,20 @@ class ClickGuiScreen : Screen(Component.literal("ClickGUI")) {
     }
 
     fun closeGui() {
-        EventBus.INSTANCE.unregister(this)
-        cachedBackground?.close()
-        cachedBackground = null
-        panel?.resetDrag()
+        releasePanel()
         if (minecraft.screen === this) (minecraft as MinecraftAccessor).`miohr$setScreenDirect`(null)
         val clickGuiModule = MioHr.INSTANCE.moduleManager.clickGuiModule
         if (clickGuiModule.isEnabled) clickGuiModule.isEnabled = false
     }
 
     override fun removed() {
-        EventBus.INSTANCE.unregister(this)
-        cachedBackground?.close()
-        cachedBackground = null
-        panel?.resetDrag()
+        releasePanel()
         super.removed()
+    }
+
+    private fun releasePanel() {
+        EventBus.INSTANCE.unregister(this)
+        panel?.close()
+        panel = null
     }
 }

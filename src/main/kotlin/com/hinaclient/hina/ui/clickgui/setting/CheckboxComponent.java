@@ -1,8 +1,8 @@
 package com.hinaclient.hina.ui.clickgui.setting;
 
 import com.hinaclient.hina.setting.BooleanSetting;
-import com.hinaclient.hina.skia.font.FontManager;
 import com.hinaclient.hina.ui.Colors;
+import com.hinaclient.hina.ui.clickgui.ClickGuiStyle;
 import com.hinaclient.hina.ui.clickgui.Component;
 import io.github.humbleui.skija.*;
 import io.github.humbleui.types.RRect;
@@ -31,43 +31,19 @@ public class CheckboxComponent extends Component {
         this.currentX = x;
         this.currentY = y;
 
-        try (Paint bg = new Paint()) {
-            bg.setColor(Colors.GLASS_ITEM_BG);
-            canvas.drawRRect(RRect.makeXYWH(x, y, width, height, 9), bg);
-        }
-        try (Paint border = new Paint().setColor(Colors.GLASS_BORDER).setMode(PaintMode.STROKE).setStrokeWidth(1f)) {
-            canvas.drawRRect(RRect.makeXYWH(x, y, width, height, 9), border);
-        }
-
-        try (Paint textPaint = new Paint().setColor(Colors.TEXT_SECONDARY)) {
-            Font font = FontManager.INSTANCE.getTextFont(11);
-            FontMetrics metrics = font.getMetrics();
-            float textY = y + height / 2 - (metrics.getAscent() + metrics.getDescent()) / 2;
-            canvas.drawString(setting.getName(), x + 14, textY, font, textPaint);
-        }
-
-        float switchW = 33, switchH = 19;
-        float switchX = x + width - switchW - 14;
+        ClickGuiStyle.drawSettingBackground(canvas, x, y, width, height, ClickGuiStyle.SETTING_BG);
+        float pad = ClickGuiStyle.PADDING;
+        float switchW = 26f, switchH = 15f;
+        float switchX = x + width - switchW - pad;
         float switchY = y + (height - switchH) / 2;
+        ClickGuiStyle.drawSettingText(canvas, setting.getName(), x + pad, y + height / 2,
+                switchX - x - pad - 6f, ClickGuiStyle.TEXT_SECONDARY);
 
-        try (Paint track = new Paint()) {
-            track.setColor(animationProgress > 0.5f ? Colors.getThemeColor() : Colors.SWITCH_TRACK_OFF);
-            canvas.drawRRect(RRect.makeXYWH(switchX, switchY, switchW, switchH, switchH / 2), track);
-        }
-
-        try (Paint border = new Paint()) {
-            border.setMode(PaintMode.STROKE);
-            border.setStrokeWidth(1f);
-            border.setColor(Colors.GLASS_BORDER);
-            canvas.drawRRect(RRect.makeXYWH(switchX, switchY, switchW, switchH, switchH / 2), border);
-        }
-
-        float knobSize = switchH - 4;
-        float knobX = switchX + 2 + (switchW - knobSize - 4) * animationProgress;
-        float knobY = switchY + 2;
-        try (Paint knob = new Paint()) {
-            knob.setColor(Colors.ON_ACCENT);
-            canvas.drawCircle(knobX + knobSize / 2, knobY + knobSize / 2, knobSize / 2, knob);
+        try (Paint paint = new Paint()) {
+            paint.setColor(Color.makeLerp(ClickGuiStyle.TRACK, Colors.getThemeColor(), animationProgress));
+            canvas.drawRRect(RRect.makeXYWH(switchX, switchY, switchW, switchH, switchH / 2), paint);
+            float knobX = switchX + switchH / 2 + (switchW - switchH) * animationProgress;
+            canvas.drawCircle(knobX, y + height / 2, switchH / 2 - 2f, paint.setColor(ClickGuiStyle.KNOB));
         }
     }
 

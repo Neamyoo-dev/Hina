@@ -28,9 +28,11 @@ public class ClickGuiModule extends Module {
     public static ColorSetting themeColor = new ColorSetting("Theme Color", 0xFF789B82);
     public static ModeSetting test4 = new ModeSetting("Test 4", "a", "a", "b", "c");
     public static BooleanSetting debug = new BooleanSetting("debug", false);
+    private static final BooleanSetting liquidAnimation = new BooleanSetting("Liquid Animation", true);
 
     public ClickGuiModule() {
         super("ClickGUI", Category.RENDER);
+        addSetting(liquidAnimation);
         addSetting(new BooleanSetting("Test 1", true));
         addSetting(new NumberSetting("Test 2", 1.0, 0.1, 5.0, 0.1));
         addSetting(new ModeSetting("Test 3", "Modern", "Modern", "Classic", "Minimal"));
@@ -43,6 +45,10 @@ public class ClickGuiModule extends Module {
     
     public static int getThemeColor() {
         return themeColor.getValue();
+    }
+
+    public static boolean isLiquidAnimationEnabled() {
+        return liquidAnimation.getValue();
     }
 
     @Override

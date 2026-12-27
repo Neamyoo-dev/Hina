@@ -1,14 +1,25 @@
 package com.hinaclient.hina.ui.clickgui.setting;
 
 import com.hinaclient.hina.setting.ColorSetting;
-import com.hinaclient.hina.skia.font.FontManager;
-import com.hinaclient.hina.ui.Colors;
+import com.hinaclient.hina.ui.clickgui.ClickGuiStyle;
 import com.hinaclient.hina.ui.clickgui.Component;
-import io.github.humbleui.skija.*;
+import io.github.humbleui.skija.Canvas;
+import io.github.humbleui.skija.Paint;
+import io.github.humbleui.skija.PaintMode;
+import io.github.humbleui.skija.Shader;
 import io.github.humbleui.types.RRect;
-import io.github.humbleui.types.Rect;
 
 public class ColorComponent extends Component {
+    private static final float PAD = ClickGuiStyle.PADDING;
+    private static final float PICKER_TOP = 22f;
+    private static final float PICKER_GAP = 7f;
+    private static final float HUE_HEIGHT = 10f;
+    private static final int[] HUE_COLORS = {
+            0xFFFF0000, 0xFFFFFF00, 0xFF00FF00, 0xFF00FFFF, 0xFF0000FF, 0xFFFF00FF, 0xFFFF0000
+    };
+    private static final int[] WHITE_GRADIENT = {0xFFFFFFFF, 0x00FFFFFF};
+    private static final int[] BLACK_GRADIENT = {0x00000000, 0xFF000000};
+
     private final ColorSetting colorSetting;
     private float currentX, currentY;
     private boolean draggingHue, draggingSatVal;
@@ -31,6 +42,10 @@ public class ColorComponent extends Component {
         colorSetting.setValue(HSBtoRGB(hue, saturation, brightness));
     }
 
+    private float pickerHeight() {
+        return height - PICKER_TOP - PICKER_GAP - HUE_HEIGHT - PAD;
+    }
+
     @Override
     public void render(Canvas canvas, float x, float y, int mouseX, int mouseY) {
         if (!setting.isVisible()) return;
@@ -39,15 +54,13 @@ public class ColorComponent extends Component {
 
         if (!draggingHue && !draggingSatVal) updateHSB();
 
-        float pad = 10;
-        float contentW = width - pad * 2;
-        float hueH = 12;
-        float pickerH = height - hueH - pad * 3 - 22;
-        float pickerX = x + pad, pickerY = y + 22;
-        float hueX = x + pad, hueY = pickerY + pickerH + pad;
+        float contentW = width - PAD * 2f;
+        float pickerH = pickerHeight();
+        float pickerX = x + PAD, pickerY = y + PICKER_TOP;
+        float hueY = pickerY + pickerH + PICKER_GAP;
 
         if (draggingHue) {
-            float diff = Math.clamp((mouseX - hueX) / contentW, 0f, 1f);
+            float diff = Math.clamp((mouseX - pickerX) / contentW, 0f, 1f);
             hue = diff;
             updateColor();
         } else if (draggingSatVal) {
@@ -58,77 +71,44 @@ public class ColorComponent extends Component {
             updateColor();
         }
 
-        try (Paint bg = new Paint()) {
-            bg.setColor(Colors.GLASS_ITEM_BG);
-            canvas.drawRRect(RRect.makeXYWH(x, y, width, height, 9), bg);
+        ClickGuiStyle.drawSettingBackground(canvas, x, y, width, height, ClickGuiStyle.SETTING_BG);
+        ClickGuiStyle.drawSettingText(canvas, setting.getName(), pickerX, y + 11f,
+                contentW - 20f, ClickGuiStyle.TEXT_SECONDARY);
+        RRect picker = RRect.makeXYWH(pickerX, pickerY, contentW, pickerH, 4f);
+        RRect hueBar = RRect.makeXYWH(pickerX, hueY, contentW, HUE_HEIGHT, HUE_HEIGHT / 2f);
+        try (Paint paint = new Paint();
+             Shader white = Shader.makeLinearGradient(pickerX, pickerY, pickerX + contentW, pickerY, WHITE_GRADIENT);
+             Shader black = Shader.makeLinearGradient(pickerX, pickerY, pickerX, pickerY + pickerH, BLACK_GRADIENT);
+             Shader spectrum = Shader.makeLinearGradient(pickerX, hueY, pickerX + contentW, hueY, HUE_COLORS)) {
+            canvas.drawRRect(RRect.makeXYWH(pickerX + contentW - 14f, y + 6f, 14f, 10f, 3f),
+                    paint.setColor(colorSetting.getColor()));
+            canvas.drawRRect(picker, paint.setColor(HSBtoRGB(hue, 1f, 1f)));
+            canvas.drawRRect(picker, paint.setShader(white));
+            canvas.drawRRect(picker, paint.setShader(black));
+            canvas.drawRRect(hueBar, paint.setShader(spectrum));
+            paint.setShader(null).setMode(PaintMode.STROKE);
+            drawMarker(canvas, paint, pickerX + saturation * contentW, pickerY + (1f - brightness) * pickerH);
+            drawMarker(canvas, paint, pickerX + hue * contentW, hueY + HUE_HEIGHT / 2f);
         }
+    }
 
-        try (Paint border = new Paint()) {
-            border.setMode(PaintMode.STROKE);
-            border.setStrokeWidth(1f);
-            border.setColor(Colors.GLASS_BORDER);
-            canvas.drawRRect(RRect.makeXYWH(x, y, width, height, 9), border);
-        }
-
-        try (Paint text = new Paint().setColor(Colors.TEXT_SECONDARY)) {
-            Font font = FontManager.INSTANCE.getTextFont(11);
-            canvas.drawString(setting.getName(), x + pad, y + 16, font, text);
-        }
-
-        try (Paint satPaint = new Paint()) {
-            satPaint.setColor(HSBtoRGB(hue, 1f, 1f));
-            canvas.drawRect(Rect.makeXYWH(pickerX, pickerY, contentW, pickerH), satPaint);
-
-            try (Shader whiteGrad = Shader.makeLinearGradient(pickerX, pickerY, pickerX + contentW, pickerY,
-                    new int[]{0xFFFFFFFF, 0x00FFFFFF})) {
-                try (Paint gradPaint = new Paint().setShader(whiteGrad)) {
-                    canvas.drawRect(Rect.makeXYWH(pickerX, pickerY, contentW, pickerH), gradPaint);
-                }
-            }
-
-            try (Shader blackGrad = Shader.makeLinearGradient(pickerX, pickerY, pickerX, pickerY + pickerH,
-                    new int[]{0x00000000, 0xFF000000})) {
-                try (Paint gradPaint = new Paint().setShader(blackGrad)) {
-                    canvas.drawRect(Rect.makeXYWH(pickerX, pickerY, contentW, pickerH), gradPaint);
-                }
-            }
-
-            float indX = pickerX + saturation * contentW;
-            float indY = pickerY + (1f - brightness) * pickerH;
-            try (Paint ind = new Paint()) {
-                ind.setColor(0xFFFFFFFF);
-                ind.setMode(PaintMode.STROKE);
-                ind.setStrokeWidth(2f);
-                canvas.drawCircle(indX, indY, 5, ind);
-            }
-        }
-
-        int[] hueColors = new int[36];
-        for (int i = 0; i < hueColors.length; i++)
-            hueColors[i] = HSBtoRGB((float) i / (hueColors.length - 1), 1f, 1f);
-        try (Shader hueShader = Shader.makeLinearGradient(hueX, hueY, hueX + contentW, hueY, hueColors)) {
-            try (Paint huePaint = new Paint().setShader(hueShader)) {
-                canvas.drawRRect(RRect.makeXYWH(hueX, hueY, contentW, hueH, hueH / 2), huePaint);
-            }
-        }
-
-        try (Paint marker = new Paint().setColor(0xFFFFFFFF).setMode(PaintMode.STROKE).setStrokeWidth(2)) {
-            canvas.drawRect(Rect.makeXYWH(hueX + hue * contentW - 2, hueY - 1, 4, hueH + 2), marker);
-        }
+    private static void drawMarker(Canvas canvas, Paint paint, float x, float y) {
+        canvas.drawCircle(x, y, 4f, paint.setColor(0x99000000).setStrokeWidth(3f));
+        canvas.drawCircle(x, y, 4f, paint.setColor(ClickGuiStyle.KNOB).setStrokeWidth(1.5f));
     }
 
     @Override
     public boolean mouseClicked(double mx, double my, int button) {
         if (!setting.isVisible()) return false;
-        float pad = 10, contentW = width - pad * 2, hueH = 12, pickerH = height - hueH - pad * 3 - 22;
-        float pickerX = currentX + pad, pickerY = currentY + 22;
-        float hueX = currentX + pad, hueY = pickerY + pickerH + pad;
+        float contentW = width - PAD * 2f, pickerH = pickerHeight();
+        float pickerX = currentX + PAD, pickerY = currentY + PICKER_TOP;
+        float hueY = pickerY + pickerH + PICKER_GAP;
         if (button == 0) {
-            if (mx >= pickerX && mx <= pickerX + contentW && my >= pickerY && my <= pickerY + pickerH) {
+            if (isHovered(mx, my, pickerX, pickerY, contentW, pickerH)) {
                 draggingSatVal = true;
                 return true;
             }
-            if (mx >= hueX && mx <= hueX + contentW && my >= hueY && my <= hueY + hueH) {
+            if (isHovered(mx, my, pickerX, hueY, contentW, HUE_HEIGHT)) {
                 draggingHue = true;
                 return true;
             }

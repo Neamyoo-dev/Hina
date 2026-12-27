@@ -4,19 +4,20 @@ import com.hinaclient.hina.setting.ModeSetting;
 import com.hinaclient.hina.skia.SkiaRenderer;
 import com.hinaclient.hina.skia.font.FontManager;
 import com.hinaclient.hina.skia.font.Icon;
-import com.hinaclient.hina.ui.Colors;
+import com.hinaclient.hina.ui.clickgui.ClickGuiStyle;
 import com.hinaclient.hina.ui.clickgui.Component;
-import io.github.humbleui.skija.*;
+import io.github.humbleui.skija.Canvas;
+import io.github.humbleui.skija.Paint;
 import io.github.humbleui.types.RRect;
 import io.github.humbleui.types.Rect;
 import java.util.List;
 
 public class ModeComponent extends Component {
+    private static final float OPTION_HEIGHT = 22f;
     private final ModeSetting modeSetting;
     private float currentX, currentY;
     private boolean expanded = false;
     private float dropdownProgress = 0f;
-    private final float OPTION_HEIGHT = 26;
 
     public ModeComponent(ModeSetting setting, float width, float height) {
         super(setting, width, height);
@@ -47,61 +48,43 @@ public class ModeComponent extends Component {
         this.currentX = x;
         this.currentY = y;
 
-        try (Paint bg = new Paint()) {
-            bg.setColor(Colors.GLASS_ITEM_BG);
-            canvas.drawRRect(RRect.makeXYWH(x, y, width, height, 9), bg);
-        }
-        try (Paint border = new Paint().setColor(Colors.GLASS_BORDER).setMode(PaintMode.STROKE).setStrokeWidth(1f)) {
-            canvas.drawRRect(RRect.makeXYWH(x, y, width, height, 9), border);
-        }
-
-        try (Paint textPaint = new Paint().setColor(Colors.TEXT_SECONDARY)) {
-            Font font = FontManager.INSTANCE.getTextFont(11);
-            FontMetrics metrics = font.getMetrics();
-            float textY = y + height / 2 - (metrics.getAscent() + metrics.getDescent()) / 2;
-            canvas.drawString(setting.getName(), x + 14, textY, font, textPaint);
-        }
-
+        ClickGuiStyle.drawSettingBackground(canvas, x, y, width, height, ClickGuiStyle.SETTING_BG);
+        float pad = ClickGuiStyle.PADDING;
+        float centerY = y + height / 2f;
         String value = modeSetting.getValue();
-        try (Paint valueBg = new Paint().setColor(Colors.SURFACE_RECESSED)) {
-            float valueWidth = Math.max(74f, FontManager.INSTANCE.getTextFont(10).measureTextWidth(value) + 30f);
-            canvas.drawRRect(RRect.makeXYWH(x + width - valueWidth - 10f, y + 8f, valueWidth, height - 16f, 6f), valueBg);
+        float textWidth = FontManager.INSTANCE.getTextFont(10f).measureTextWidth(value);
+        float valueWidth = Math.min((width - pad * 2f) * 0.55f, Math.max(48f, textWidth + 22f));
+        float valueX = x + width - pad - valueWidth;
+        ClickGuiStyle.drawSettingText(canvas, setting.getName(), x + pad, centerY,
+                valueX - x - pad - 6f, ClickGuiStyle.TEXT_SECONDARY);
+        try (Paint valueBg = new Paint().setColor(ClickGuiStyle.RECESSED)) {
+            canvas.drawRRect(RRect.makeXYWH(valueX, centerY - 9f, valueWidth, 18f, 5f), valueBg);
         }
-        try (Paint valPaint = new Paint().setColor(Colors.TEXT_PRIMARY)) {
-            Font font = FontManager.INSTANCE.getTextFont(10);
-            float valW = font.measureTextWidth(value, valPaint);
-            canvas.drawString(value, x + width - valW - 28, y + height / 2 + 4, font, valPaint);
-        }
-        SkiaRenderer.drawCenteredIcon(canvas, expanded ? Icon.ARROW_CIRCLE_UP : Icon.ARROW_CIRCLE_DOWN,
-                x + width - 16, y + height / 2, 12, Colors.TEXT_MUTED);
+        ClickGuiStyle.drawSettingText(canvas, value, valueX + 6f, centerY, valueWidth - 22f, ClickGuiStyle.TEXT_PRIMARY);
+        SkiaRenderer.drawCenteredIcon(canvas, expanded ? Icon.KEYBOARD_ARROW_UP : Icon.KEYBOARD_ARROW_DOWN,
+                x + width - pad - 9f, centerY, 12f, ClickGuiStyle.TEXT_MUTED);
 
         if (dropdownProgress > 0.01f) {
             List<String> modes = modeSetting.getModes();
             float listHeight = modes.size() * OPTION_HEIGHT;
             float listY = y + height;
             canvas.save();
-            canvas.clipRect(Rect.makeXYWH(x, listY, width, listHeight * dropdownProgress));
-
-            for (int i = 0; i < modes.size(); i++) {
-                String mode = modes.get(i);
-                boolean selected = mode.equals(modeSetting.getValue());
-                float optY = listY + i * OPTION_HEIGHT;
-                try (Paint optBg = new Paint()) {
-                    optBg.setColor(selected ? Colors.GLASS_ITEM_ACTIVE : Colors.GLASS_ITEM_BG);
-                    canvas.drawRRect(RRect.makeXYWH(x + 4, optY, width - 8, OPTION_HEIGHT, 6), optBg);
+            try {
+                canvas.clipRect(Rect.makeXYWH(x, listY, width, listHeight * dropdownProgress));
+                for (int i = 0; i < modes.size(); i++) {
+                    String mode = modes.get(i);
+                    boolean selected = mode.equals(value);
+                    float optY = listY + i * OPTION_HEIGHT;
+                    boolean hover = isHovered(mouseX, mouseY, x + 4f, optY, width - 8f, OPTION_HEIGHT);
+                    int background = selected ? ClickGuiStyle.SETTING_ACTIVE
+                            : hover ? ClickGuiStyle.SETTING_HOVER : ClickGuiStyle.SETTING_BG;
+                    ClickGuiStyle.drawSettingBackground(canvas, x + 4f, optY, width - 8f, OPTION_HEIGHT, background);
+                    ClickGuiStyle.drawSettingText(canvas, mode, x + 12f, optY + OPTION_HEIGHT / 2f, width - 24f,
+                            selected ? ClickGuiStyle.TEXT_PRIMARY : ClickGuiStyle.TEXT_SECONDARY);
                 }
-                try (Paint optBorder = new Paint()) {
-                    optBorder.setMode(PaintMode.STROKE);
-                    optBorder.setStrokeWidth(1f);
-                    optBorder.setColor(Colors.GLASS_BORDER);
-                    canvas.drawRRect(RRect.makeXYWH(x + 4, optY, width - 8, OPTION_HEIGHT, 6), optBorder);
-                }
-                try (Paint optText = new Paint().setColor(selected ? Colors.TEXT_PRIMARY : Colors.TEXT_SECONDARY)) {
-                    Font font = FontManager.INSTANCE.getTextFont(12);
-                    canvas.drawString(mode, x + 18, optY + OPTION_HEIGHT / 2 + 4, font, optText);
-                }
+            } finally {
+                canvas.restore();
             }
-            canvas.restore();
         }
     }
 
