@@ -11,7 +11,7 @@ bin
 .trae
 .kotlin
 .agents
-docs/superpowers/
+/docs/
 .zcode
 web
 .dbg
