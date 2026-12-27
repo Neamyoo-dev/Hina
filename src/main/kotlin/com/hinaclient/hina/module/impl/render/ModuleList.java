@@ -25,151 +25,176 @@ import com.hinaclient.hina.module.Module;
 import com.hinaclient.hina.setting.BooleanSetting;
 import com.hinaclient.hina.setting.ColorSetting;
 import com.hinaclient.hina.skia.font.FontManager;
-import com.hinaclient.hina.ui.Colors;
+import com.hinaclient.hina.ui.EditScreen;
 import com.hinaclient.hina.ui.hud.HudElement;
-import io.github.humbleui.skija.*;
+import com.hinaclient.hina.ui.hud.HudPlacement;
+import com.hinaclient.hina.ui.hud.HudStyle;
+import io.github.humbleui.skija.Canvas;
+import io.github.humbleui.skija.Font;
+import io.github.humbleui.skija.FontMetrics;
+import io.github.humbleui.skija.Paint;
 import io.github.humbleui.types.RRect;
+import io.github.humbleui.types.Rect;
 
-import java.util.*;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 public class ModuleList extends Module implements HudElement {
-    private final BooleanSetting iconenb = new BooleanSetting("Icon", true);
-    private final BooleanSetting useThemeColor = new BooleanSetting("Use Theme Color", true);
-    private final ColorSetting textColor = new ColorSetting("Text Color", 0xFFFFFFFF);
-    private final Map<Module, Float> moduleProgressMap = new HashMap<>();
-    private float hudWidth = 120f;
-    private float hudHeight = 40f;
+    private static final float ROW_HEIGHT = 14f;
+    private static final float SPACING = 1f;
+    private static final float LEFT_PADDING = 5f;
+    private static final float RIGHT_PADDING = 7f;
+    private static final float ICON_SIZE = 10f;
+    private static final float ICON_SLOT = ICON_SIZE + 3f;
 
-    private static final float MODULE_HEIGHT = 30f;
-    private static final float PADDING = 10f;
-    private static final float SPACING = 2f;
-    private static final float ACCENT_WIDTH = 3f;
-    private static final float ACCENT_OFFSET = 2f;
+    private final BooleanSetting showIcon = new BooleanSetting("Icon", false);
+    private final BooleanSetting useThemeColor = new BooleanSetting("Use Theme Color", false);
+    private final ColorSetting textColor = new ColorSetting("Text Color", HudStyle.TEXT_PRIMARY);
+    private final HudPlacement placement = new HudPlacement(true, false, 7f, 7f);
+
+    private record Row(Module module, float nameWidth) {
+        float width(boolean icons) {
+            return LEFT_PADDING + (icons ? ICON_SLOT : 0f) + nameWidth + RIGHT_PADDING;
+        }
+    }
+
+    private final Map<String, Float> nameWidths = new HashMap<>();
+    private final List<Row> sortedRows = new ArrayList<>();
+    private final List<Row> enabledRows = new ArrayList<>();
+    private List<Module> registered = List.of();
+    private List<Row> samples = List.of();
+    private Font textFont, iconFont;
+    private float textBaseline, iconBaseline;
 
     public ModuleList() {
         super("ModuleList", Category.RENDER);
-        addSetting(iconenb);
+        addSetting(showIcon);
         addSetting(useThemeColor);
         addSetting(textColor.setVisibility(() -> !useThemeColor.getValue()));
     }
 
     @EventListener
     public void onDraw(EventSkiaDrawScene event) {
-        if (!FontManager.INSTANCE.isInitialized()) return;
+        if (client.screen instanceof EditScreen) return;
 
+        List<Row> rows = visibleRows(false);
+        if (rows.isEmpty()) return;
+
+        var window = client.getWindow();
+        float uiScale = ClickGuiModule.getUiScale();
+        var bounds = boundsFor(rows, window.getGuiScaledWidth(), window.getGuiScaledHeight(), uiScale);
         Canvas canvas = event.getCanvas();
-        float scale = (float) client.getWindow().getGuiScale();
         canvas.save();
-        canvas.scale(scale, scale);
-        Font textFont = FontManager.INSTANCE.getTextFont(16f);
-        Font iconFont = FontManager.INSTANCE.getIconFont(18f);
-
-        for (Module m : MioHr.getINSTANCE().moduleManager.getModules()) {
-            boolean enabled = m.isEnabled() && !Objects.equals(m.getName(), "ClickGUI") && !Objects.equals(m.getName(), "ModuleList");
-            float target = enabled ? 1.0f : 0.0f;
-            float current = moduleProgressMap.getOrDefault(m, 0.0f);
-
-            if (Math.abs(current - target) > 0.001f) {
-                current += (target - current) * 0.15f;
-                moduleProgressMap.put(m, current);
-            } else {
-                current = target;
-                if (current <= 0.0f) moduleProgressMap.remove(m);
-            }
-        }
-
-        List<Module> displayModules = moduleProgressMap.keySet().stream()
-                .sorted(Comparator.comparingDouble((Module m) -> getWidth(m, textFont, iconFont)).reversed())
-                .toList();
-        if (displayModules.isEmpty()) {
+        try {
+            float scale = window.getGuiScale();
+            canvas.scale(scale, scale);
+            drawRows(canvas, bounds, rows, uiScale);
+        } finally {
             canvas.restore();
-            return;
         }
+    }
 
-        float xOffset = (float) getX();
-        float yOffset = (float) getY();
+    @Override
+    public HudPlacement getHudPlacement() {
+        return placement;
+    }
 
-        float maxWidth = 0f;
-        for (Module m : displayModules) {
-            float w = getWidth(m, textFont, iconFont);
-            if (w > maxWidth) maxWidth = w;
-        }
-        float panelWidth = maxWidth + PADDING * 2;
-        float panelHeight = MODULE_HEIGHT * displayModules.size() + SPACING * (displayModules.size() - 1) + PADDING * 2;
-        hudWidth = panelWidth;
-        hudHeight = panelHeight;
+    @Override
+    public HudPlacement.Bounds getHudBounds(float viewportWidth, float viewportHeight, boolean preview) {
+        return boundsFor(visibleRows(preview), viewportWidth, viewportHeight, ClickGuiModule.getUiScale());
+    }
 
-        try (Paint surface = new Paint().setColor(Colors.SURFACE_SOFT);
-             Paint border = new Paint().setColor(Colors.GLASS_BORDER).setMode(PaintMode.STROKE).setStrokeWidth(1f)) {
-            RRect bounds = RRect.makeXYWH(xOffset, yOffset, panelWidth, panelHeight, Colors.RADIUS_MEDIUM);
-            canvas.drawRRect(bounds, surface);
-            canvas.drawRRect(bounds, border);
-        }
+    @Override
+    public void renderHudPreview(Canvas canvas, HudPlacement.Bounds bounds) {
+        drawRows(canvas, bounds, visibleRows(true), ClickGuiModule.getUiScale());
+    }
 
-        int accentColor;
-        if (useThemeColor.getValue()) {
-            accentColor = ClickGuiModule.getThemeColor();
-        } else {
-            accentColor = textColor.getValue();
-        }
+    private HudPlacement.Bounds boundsFor(List<Row> rows, float viewportWidth, float viewportHeight, float scale) {
+        if (rows.isEmpty()) return placement.resolve(viewportWidth, viewportHeight, 0f, 0f);
 
-        float currentY = yOffset + PADDING;
-        for (Module m : displayModules) {
-            float progress = moduleProgressMap.getOrDefault(m, 0f);
-            if (progress <= 0f) continue;
+        float width = rows.getFirst().width(showIcon.getValue());
+        int capacity = Math.max(1, (int) ((viewportHeight / scale + SPACING) / (ROW_HEIGHT + SPACING)));
+        float height = Math.min(rows.size(), capacity) * (ROW_HEIGHT + SPACING) - SPACING;
+        return placement.resolve(viewportWidth, viewportHeight, width * scale, height * scale);
+    }
 
-            float moduleX = xOffset + PADDING;
-            float moduleY = currentY;
-            float moduleWidth = maxWidth;
-            float moduleHeight = MODULE_HEIGHT;
+    private List<Row> visibleRows(boolean preview) {
+        if (!FontManager.INSTANCE.isInitialized()) return List.of();
 
-            canvas.save();
-            canvas.translate(moduleX, moduleY);
-            canvas.scale(progress, progress);
-
-            try (Paint accentPaint = new Paint().setColor(accentColor)) {
-                float accentHeight = moduleHeight - 6f;
-                float accentY = (moduleHeight - accentHeight) / 2f;
-                canvas.drawRRect(RRect.makeXYWH(ACCENT_OFFSET, accentY, ACCENT_WIDTH, accentHeight, 2f), accentPaint);
+        // Filtering a pre-sorted catalog keeps toggles immediate without remeasuring or sorting each frame.
+        Font font = FontManager.INSTANCE.getTextFont(9.5f);
+        List<Module> modules = MioHr.getINSTANCE().moduleManager.getModules();
+        if (textFont != font || !registered.equals(modules)) {
+            if (textFont != font) {
+                textFont = font;
+                textBaseline = baseline(font);
+                nameWidths.clear();
             }
+            registered = List.copyOf(modules);
+            sortedRows.clear();
+            for (Module module : registered) {
+                String name = module.getName();
+                if ("ClickGUI".equals(name) || "ModuleList".equals(name)) continue;
+                sortedRows.add(new Row(module, nameWidths.computeIfAbsent(name, font::measureTextWidth)));
+            }
+            sortedRows.sort(Comparator.comparingDouble(Row::nameWidth).reversed());
+            // Use real names spanning the full width range without changing any module's state.
+            samples = sortedRows.size() < 3 ? List.copyOf(sortedRows)
+                    : List.of(sortedRows.getFirst(), sortedRows.get(sortedRows.size() / 2), sortedRows.getLast());
+        }
 
-            try (Paint textPaint = new Paint().setColor(Colors.TEXT_PRIMARY)) {
-                float textX = ACCENT_OFFSET + ACCENT_WIDTH + 6f;
-                float textY = moduleHeight / 2f + textFont.getMetrics().getCapHeight() / 2f - 2f;
+        enabledRows.clear();
+        if (isEnabled()) {
+            for (Row row : sortedRows) {
+                if (row.module().isEnabled()) enabledRows.add(row);
+            }
+        }
+        return preview && enabledRows.isEmpty() ? samples : enabledRows;
+    }
 
-                if (iconenb.getValue()) {
-                    String icon = m.getCategory().getIcon();
-                    canvas.drawString(icon, textX, textY + 1, iconFont, textPaint);
-                    textX += 20;
+    private static float baseline(Font font) {
+        FontMetrics metrics = font.getMetrics();
+        return (ROW_HEIGHT - metrics.getAscent() - metrics.getDescent()) / 2f;
+    }
+
+    private void drawRows(Canvas canvas, HudPlacement.Bounds bounds, List<Row> rows, float scale) {
+        if (rows.isEmpty() || bounds.width() <= 0f || bounds.height() <= 0f) return;
+
+        boolean icons = showIcon.getValue();
+        if (icons) {
+            Font font = FontManager.INSTANCE.getIconFont(ICON_SIZE);
+            if (iconFont != font) {
+                iconFont = font;
+                iconBaseline = baseline(font);
+            }
+        }
+        int foreground = useThemeColor.getValue() ? ClickGuiModule.getThemeColor() : textColor.getValue();
+
+        canvas.save();
+        try (Paint background = new Paint().setAntiAlias(true).setColor(HudStyle.BACKGROUND);
+             Paint ink = new Paint().setAntiAlias(true).setColor(foreground)) {
+            canvas.clipRect(Rect.makeXYWH(bounds.x(), bounds.y(), bounds.width(), bounds.height()));
+            canvas.translate(bounds.right(), bounds.y());
+            canvas.scale(scale, scale);
+            float visibleHeight = bounds.height() / scale;
+            float y = 0f;
+            for (Row row : rows) {
+                if (y >= visibleHeight) break;
+                float width = row.width(icons);
+                float x = -width;
+                canvas.drawRRect(RRect.makeXYWH(x, y, width, ROW_HEIGHT, HudStyle.RADIUS), background);
+                canvas.drawRRect(RRect.makeXYWH(-3.25f, y + 3f, 1.25f, ROW_HEIGHT - 6f, 0.625f), ink);
+                if (icons) {
+                    canvas.drawString(row.module().getCategory().getIcon(), x + LEFT_PADDING, y + iconBaseline, iconFont, ink);
                 }
-
-                canvas.drawString(m.getName(), textX, textY, textFont, textPaint);
+                canvas.drawString(row.module().getName(), -RIGHT_PADDING - row.nameWidth(), y + textBaseline, textFont, ink);
+                y += ROW_HEIGHT + SPACING;
             }
-
+        } finally {
             canvas.restore();
-
-            currentY += moduleHeight + SPACING;
-        }
-        canvas.restore();
-    }
-
-    @Override
-    public float getHudWidth() {
-        return hudWidth;
-    }
-
-    @Override
-    public float getHudHeight() {
-        return hudHeight;
-    }
-
-    private float getWidth(Module m, Font textFont, Font iconFont) {
-        try (TextLine nameLine = TextLine.make(m.getName(), textFont);
-             TextLine iconLine = TextLine.make(m.getCategory().getIcon(), iconFont)) {
-            float base = nameLine.getWidth() + (iconenb.getValue() ? iconLine.getWidth() + 6 : 0);
-            return base + ACCENT_OFFSET + ACCENT_WIDTH + 6;
         }
     }
 }

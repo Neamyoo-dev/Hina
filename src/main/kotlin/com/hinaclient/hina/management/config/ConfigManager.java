@@ -21,6 +21,8 @@ package com.hinaclient.hina.management.config;
 import com.hinaclient.hina.MioHr;
 import com.hinaclient.hina.module.Module;
 import com.hinaclient.hina.setting.*;
+import com.hinaclient.hina.ui.hud.HudElement;
+import com.hinaclient.hina.ui.hud.HudPlacement;
 import com.google.gson.*;
 import net.fabricmc.loader.api.FabricLoader;
 import org.jetbrains.annotations.NotNull;
@@ -54,6 +56,15 @@ public class ConfigManager {
             moduleJson.addProperty("enabled", module.isEnabled());
             moduleJson.addProperty("x", module.getX());
             moduleJson.addProperty("y", module.getY());
+            if (module instanceof HudElement hud && !hud.getHudPlacement().hasPendingLegacyPosition()) {
+                HudPlacement.Position position = hud.getHudPlacement().getPosition();
+                JsonObject hudJson = new JsonObject();
+                hudJson.addProperty("right", position.right());
+                hudJson.addProperty("bottom", position.bottom());
+                hudJson.addProperty("xInset", position.xInset());
+                hudJson.addProperty("yInset", position.yInset());
+                moduleJson.add("hudPosition", hudJson);
+            }
             JsonObject settingsJson = getJsonObject(module);
             moduleJson.add("settings", settingsJson);
             modulesArray.add(moduleJson);
@@ -90,6 +101,7 @@ public class ConfigManager {
                         if (moduleJson.has("enabled")) module.setEnabled(moduleJson.get("enabled").getAsBoolean());
                         if (moduleJson.has("x")) module.setX(moduleJson.get("x").getAsDouble());
                         if (moduleJson.has("y")) module.setY(moduleJson.get("y").getAsDouble());
+                        if (module instanceof HudElement hud) loadHudPosition(hud.getHudPlacement(), moduleJson, module);
                         if (moduleJson.has("settings")) {
                             JsonObject settingsJson = moduleJson.getAsJsonObject("settings");
                             for (Setting<?> setting : module.getSettings()) {
@@ -111,6 +123,21 @@ public class ConfigManager {
                 }
             }
         } catch (Exception ignored) {
+        }
+    }
+
+    private static void loadHudPosition(HudPlacement placement, JsonObject json, Module legacyModule) {
+        if (json.get("hudPosition") instanceof JsonObject hud) {
+            try {
+                placement.loadPosition(new HudPlacement.Position(hud.get("right").getAsBoolean(),
+                        hud.get("bottom").getAsBoolean(), hud.get("xInset").getAsFloat(), hud.get("yInset").getAsFloat()));
+                return;
+            } catch (RuntimeException ignored) {
+                // A partial HUD entry should not block loading the module's other settings.
+            }
+        }
+        if (json.has("x") && json.has("y") && (legacyModule.getX() != 50.0 || legacyModule.getY() != 50.0)) {
+            placement.importLegacy(legacyModule.getX(), legacyModule.getY());
         }
     }
 }
