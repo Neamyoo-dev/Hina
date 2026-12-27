@@ -20,6 +20,7 @@ package com.hinaclient.hina.mixin.mixins;
 import com.hinaclient.hina.event.EventBus;
 import com.hinaclient.hina.event.impl.AttackEvent;
 import com.hinaclient.hina.event.impl.BlockPlaceEvent;
+import com.hinaclient.hina.event.impl.PostAttackEvent;
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.InteractionHand;
@@ -47,6 +48,11 @@ public class MixinMultiPlayerGameMode {
                 ci.cancel();
             }
         }
+    }
+
+    @Inject(method = "attack", at = @At("RETURN"))
+    private void afterAttack(Player player, Entity entity, CallbackInfo ci) {
+        EventBus.INSTANCE.post(new PostAttackEvent(player, entity));
     }
 
     @Inject(method = "useItemOn", at = @At("HEAD"), cancellable = true)

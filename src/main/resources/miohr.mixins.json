@@ -10,7 +10,6 @@
     "MinecraftMixin",
     "RenderMixin",
     "WindowMixin",
-    "LivingEntityMixin",
     "MixinEntity",
     "accessors.ConnectionAccessor",
     "accessors.ServerboundMovePlayerPacketAccessor"

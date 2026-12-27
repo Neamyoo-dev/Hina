@@ -3,168 +3,180 @@ package com.hinaclient.hina.module.impl.combat;
 import com.hinaclient.hina.event.EventListener;
 import com.hinaclient.hina.event.impl.AttackEvent;
 import com.hinaclient.hina.event.impl.ClientTickEvent;
+import com.hinaclient.hina.event.impl.PostAttackEvent;
+import com.hinaclient.hina.mixin.mixins.accessors.MinecraftAccessor;
 import com.hinaclient.hina.module.Category;
 import com.hinaclient.hina.module.Module;
 import com.hinaclient.hina.setting.BooleanSetting;
-import net.minecraft.client.KeyMapping;
+import com.hinaclient.hina.utils.chat.ChatUtils;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.*;
+import net.minecraft.world.item.component.BlocksAttacks;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.item.enchantment.Enchantments;
+import net.minecraft.world.phys.EntityHitResult;
 
-import java.util.Random;
+import java.util.concurrent.ThreadLocalRandom;
 
 public class MacePlus extends Module {
-    private static final Random RANDOM = new Random();
+    private static final int MIN_SWITCH_DELAY_TICKS = 1;
+    private static final int MAX_SWITCH_DELAY_TICKS = 3;
 
-    private static final int ASB_IDLE = 0;
-    private static final int ASB_AXE_CLICK = 1;
-    private static final int ASB_AXE_SENT = 2;
-    private static final int ASB_MACE_CLICK = 3;
-    private static final int ASB_MACE_SENT = 4;
-    private static final int ASB_DONE = 5;
-
-    private final BooleanSetting alwaysShieldBreak = new BooleanSetting("AlwaysShieldBreak", false);
+    private final BooleanSetting blockingDebug = new BooleanSetting("BlockingDebug", false);
 
     private int originalSlot = -1;
-    private long revertTime = -1;
-    private boolean pendingRevert = false;
+    private int expectedSlot = -1;
+    private LocalPlayer slotOwner;
+    private int switchTicksRemaining;
 
-    private boolean shieldBreakInProgress = false;
-    private int maceSlot = -1;
     private LivingEntity shieldTarget;
-
-    private int asbState = ASB_IDLE;
+    private boolean issuingFollowUp;
 
     public MacePlus() {
         super("MacePlus", Category.HACKS);
-        addSetting(alwaysShieldBreak);
+        addSetting(blockingDebug);
     }
 
     @EventListener
     private void onAttack(AttackEvent event) {
-        if (client.player == null || client.level == null) return;
+        if (client.player == null || client.level == null || issuingFollowUp) return;
+        if (event.getPlayer() != client.player) return;
         LivingEntity target = event.getTarget();
-        if (target == null) return;
+        if (target == null || !target.isAlive() || target.level() != client.level) return;
 
-        if (alwaysShieldBreak.getValue()) {
-            switch (asbState) {
-                case ASB_AXE_SENT:
-                    asbState = ASB_MACE_CLICK;
-                    return;
-                case ASB_MACE_SENT:
-                    asbState = ASB_DONE;
-                    return;
-                case ASB_IDLE: {
-                    int axe = findAxeSlot();
-                    int bestMace = findBestMaceSlot();
-                    if (axe == -1 || bestMace == -1) return;
-                    originalSlot = client.player.getInventory().getSelectedSlot();
-                    maceSlot = bestMace;
-                    event.setCancelled(true);
-                    asbState = ASB_AXE_CLICK;
-                    return;
-                }
-                default:
-                    event.setCancelled(true);
-                    return;
+        if (slotOwner != null && !ownsSelectedSlot()) resetState(false);
+
+        if (shieldTarget != null) {
+            if (target == shieldTarget) {
+                event.setCancelled(true);
+                return;
             }
+            resetState(true);
         }
 
-        if (hasShield(target)) {
+        boolean blocking = target.isBlocking();
+        debugBlocking(target, "attack");
+        int maceSlot = findBestMaceSlot(blocking || MaceItem.canSmashAttack(client.player));
+        if (maceSlot == -1) return;
+
+        if (blocking) {
             int axeSlot = findAxeSlot();
-            maceSlot = findBestMaceSlot();
-            if (axeSlot == -1 || maceSlot == -1) return;
+            if (axeSlot == -1) return;
 
-            originalSlot = client.player.getInventory().getSelectedSlot();
-            client.player.getInventory().setSelectedSlot(axeSlot);
+            selectSlot(axeSlot);
             shieldTarget = target;
-            shieldBreakInProgress = true;
-            return;
+            switchTicksRemaining = 0;
+            // The original click hits with the axe. Vanilla syncs the slot before attacking.
+        } else {
+            if (slotOwner == null && client.player.getInventory().getSelectedSlot() == maceSlot) return;
+            selectSlot(maceSlot);
+            scheduleSlotChange();
         }
+    }
 
-        int currentSlot = client.player.getInventory().getSelectedSlot();
-        int bestMace = findBestMaceSlot();
-        if (bestMace == -1) return;
-
-        if (currentSlot == bestMace) {
-            if (pendingRevert) {
-                revertTime = System.currentTimeMillis() + randomRevertDelay();
-            }
-            return;
+    @EventListener
+    private void afterAttack(PostAttackEvent event) {
+        if (shieldTarget != null && event.getTarget() == shieldTarget
+                && event.getPlayer() == slotOwner && ownsSelectedSlot()) {
+            scheduleSlotChange();
         }
-
-        originalSlot = currentSlot;
-        client.player.getInventory().setSelectedSlot(bestMace);
-        revertTime = System.currentTimeMillis() + randomRevertDelay();
-        pendingRevert = true;
     }
 
     @EventListener
     private void onTick(ClientTickEvent event) {
-        if (client.player == null || client.level == null) return;
-        long now = System.currentTimeMillis();
-
-        if (alwaysShieldBreak.getValue()) {
-            switch (asbState) {
-                case ASB_AXE_CLICK:
-                    client.player.getInventory().setSelectedSlot(findAxeSlot());
-                    KeyMapping.click(client.options.keyAttack.getDefaultKey());
-                    asbState = ASB_AXE_SENT;
-                    return;
-                case ASB_MACE_CLICK:
-                    client.player.getInventory().setSelectedSlot(maceSlot);
-                    KeyMapping.click(client.options.keyAttack.getDefaultKey());
-                    asbState = ASB_MACE_SENT;
-                    return;
-                case ASB_DONE:
-                    if (originalSlot != -1) {
-                        client.player.getInventory().setSelectedSlot(originalSlot);
-                    }
-                    originalSlot = -1;
-                    maceSlot = -1;
-                    asbState = ASB_IDLE;
-                    return;
-            }
+        if (slotOwner == null) return;
+        if (!ownsSelectedSlot() || client.level == null) {
+            resetState(false);
             return;
         }
 
-        if (shieldBreakInProgress) {
-            if (shieldTarget == null || shieldTarget.isRemoved()) {
-                revertAfterShieldBreak();
-                return;
-            }
-            if (!shieldTarget.isBlocking()) {
-                client.player.getInventory().setSelectedSlot(maceSlot);
-                KeyMapping.click(client.options.keyAttack.getDefaultKey());
-                revertAfterShieldBreak();
-            }
+        if (switchTicksRemaining == 0 || (shieldTarget != null && !canFollowUp())) {
+            resetState(true);
+            return;
+        }
+        if (--switchTicksRemaining > 0) return;
+
+        if (shieldTarget == null) {
+            resetState(true);
             return;
         }
 
-        if (pendingRevert && now >= revertTime) {
-            client.player.getInventory().setSelectedSlot(originalSlot);
-            originalSlot = -1;
-            pendingRevert = false;
+        int maceSlot = findBestMaceSlot(true);
+        if (maceSlot == -1) {
+            resetState(true);
+            return;
         }
-    }
-
-    private void revertAfterShieldBreak() {
-        shieldBreakInProgress = false;
-        maceSlot = -1;
+        // The remote blocking flag may still reflect the state before the axe hit.
+        debugBlocking(shieldTarget, "axe-to-mace follow-up");
         shieldTarget = null;
-        if (client.player != null && originalSlot != -1) {
-            client.player.getInventory().setSelectedSlot(originalSlot);
+        selectSlot(maceSlot);
+        issuingFollowUp = true;
+        try {
+            ((MinecraftAccessor) client).miohr$startAttack();
+        } finally {
+            issuingFollowUp = false;
+            scheduleSlotChange();
         }
-        originalSlot = -1;
     }
 
-    private boolean hasShield(LivingEntity entity) {
-        return entity.isBlocking();
+    private boolean canFollowUp() {
+        return shieldTarget.isAlive() && !shieldTarget.isRemoved()
+                && shieldTarget.level() == client.level
+                && client.player.isAlive() && !client.player.isSpectator()
+                && !client.player.isUsingItem() && !client.player.isHandsBusy()
+                && client.gameMode != null && client.screen == null && client.getOverlay() == null
+                && !client.isPaused() && client.isWindowActive()
+                && client.hitResult instanceof EntityHitResult hit && hit.getEntity() == shieldTarget
+                && client.player.isWithinAttackRange(shieldTarget.getBoundingBox(), 0.0)
+                && client.player.getInventory().getItem(expectedSlot).getItem() instanceof AxeItem;
+    }
+
+    private boolean ownsSelectedSlot() {
+        return slotOwner != null && slotOwner == client.player
+                && slotOwner.getInventory().getSelectedSlot() == expectedSlot;
+    }
+
+    private void selectSlot(int slot) {
+        if (slotOwner == null) {
+            slotOwner = client.player;
+            originalSlot = slotOwner.getInventory().getSelectedSlot();
+        }
+        client.player.getInventory().setSelectedSlot(slot);
+        expectedSlot = slot;
+    }
+
+    private void scheduleSlotChange() {
+        switchTicksRemaining = ThreadLocalRandom.current().nextInt(MIN_SWITCH_DELAY_TICKS, MAX_SWITCH_DELAY_TICKS + 1);
+    }
+
+    private void resetState(boolean restoreSlot) {
+        if (restoreSlot && ownsSelectedSlot()) {
+            slotOwner.getInventory().setSelectedSlot(originalSlot);
+        }
+        shieldTarget = null;
+        switchTicksRemaining = 0;
+        originalSlot = -1;
+        expectedSlot = -1;
+        slotOwner = null;
+    }
+
+    private void debugBlocking(LivingEntity entity, String reason) {
+        if (!blockingDebug.getValue()) return;
+        ItemStack activeItem = entity.getItemInHand(entity.getUsedItemHand());
+        BlocksAttacks blocksAttacks = activeItem.get(DataComponents.BLOCKS_ATTACKS);
+        ChatUtils.addChatMessage("MacePlus: " + reason + " | target=" + entity.getId()
+                + " using=" + entity.isUsingItem() + " hand=" + entity.getUsedItemHand()
+                + " item=" + BuiltInRegistries.ITEM.getKey(activeItem.getItem())
+                + " useTicks=" + entity.getTicksUsingItem()
+                + " blockDelay=" + (blocksAttacks == null ? "none" : blocksAttacks.blockDelayTicks())
+                + " blocking=" + entity.isBlocking());
     }
 
     private int findAxeSlot() {
@@ -175,31 +187,16 @@ public class MacePlus extends Module {
         return -1;
     }
 
-    private int findBestMaceSlot() {
-        if (client.player == null) return -1;
-        boolean canUseHeavyMace = isFallingForHeavyMace();
-        int breach = -1, density = -1, any = -1;
+    private int findBestMaceSlot(boolean preferDensity) {
+        ResourceKey<Enchantment> preferred = preferDensity ? Enchantments.DENSITY : Enchantments.BREACH;
+        int fallback = -1, best = -1;
         for (int i = 0; i <= 8; i++) {
             ItemStack stack = client.player.getInventory().getItem(i);
-            if (stack.getItem() != Items.MACE) continue;
-            any = i;
-            if (hasEnchant(stack, Enchantments.BREACH)) breach = i;
-            if (hasEnchant(stack, Enchantments.DENSITY)) density = i;
+            if (!stack.is(Items.MACE)) continue;
+            fallback = i;
+            if (hasEnchant(stack, preferred)) best = i;
         }
-        if (canUseHeavyMace) {
-            if (density != -1) return density;
-            if (any != -1) return any;
-            return breach;
-        } else {
-            if (breach != -1) return breach;
-            if (any != -1) return any;
-            return density;
-        }
-    }
-
-    private boolean isFallingForHeavyMace() {
-        if (client.player == null) return false;
-        return client.player.getDeltaMovement().y < -0.1 && client.player.fallDistance >= 2.0;
+        return best != -1 ? best : fallback;
     }
 
     private boolean hasEnchant(ItemStack stack, ResourceKey<Enchantment> key) {
@@ -215,20 +212,9 @@ public class MacePlus extends Module {
         return registry.get(key).orElse(null);
     }
 
-    private int randomRevertDelay() {
-        return 86 + RANDOM.nextInt(47);
-    }
-
     @Override
     protected void onDisable() {
-        if (shieldBreakInProgress) {
-            revertAfterShieldBreak();
-        } else if (pendingRevert && client.player != null && originalSlot != -1) {
-            client.player.getInventory().setSelectedSlot(originalSlot);
-        }
-        originalSlot = -1;
-        pendingRevert = false;
-        asbState = ASB_IDLE;
+        resetState(true);
         super.onDisable();
     }
 }
