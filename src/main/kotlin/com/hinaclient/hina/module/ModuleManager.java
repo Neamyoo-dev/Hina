@@ -22,6 +22,7 @@ import com.hinaclient.hina.event.EventListener;
 import com.hinaclient.hina.event.EventBus;
 import com.hinaclient.hina.event.impl.KeyEvent;
 import com.hinaclient.hina.module.impl.combat.*;
+import com.hinaclient.hina.module.impl.hacks.*;
 import com.hinaclient.hina.module.impl.movement.*;
 import com.hinaclient.hina.module.impl.optimization.*;
 import com.hinaclient.hina.module.impl.player.*;
@@ -56,6 +57,7 @@ public class ModuleManager {
         modules.add(new MaceKill());
         modules.add(new BlockOptimizer());
         modules.add(new AntiCrash());
+        modules.add(new NbtComplete());
         modules.add(new NoTotemAnimation());
         modules.add(new NoRender());
     }
