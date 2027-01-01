@@ -24,6 +24,7 @@
     "MixinEntityRenderer",
     "MixinLivingEntityRenderer",
     "MixinMultiPlayerGameMode",
+    "ServerRotationMixin",
     "ChestBlockEntityMixin",
     "EnderChestBlockEntityMixin",
     "ShulkerBoxBlockEntityMixin",

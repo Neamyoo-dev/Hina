@@ -60,6 +60,7 @@ public class ModuleManager {
         modules.add(new NbtComplete());
         modules.add(new NoTotemAnimation());
         modules.add(new NoRender());
+        modules.add(new NoServerRotate());
     }
 
     @EventListener
